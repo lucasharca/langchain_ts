@@ -1,0 +1,60 @@
+import { END, MessagesZodMeta, START, StateGraph, StateSchema } from '@langchain/langgraph'
+import { withLangGraph } from '@langchain/langgraph/zod'
+import { BaseMessage } from 'langchain'
+import { z } from 'zod/v3'
+import { identifyIntent } from './nodes/identifyIntentNode.ts'
+import { chatResponseNode } from './nodes/chatResponseNode.ts'
+import { upperCaseNode } from './nodes/upperCaseNode.ts'
+import { lowerCaseNode } from './nodes/lowerCaseNode.ts'
+import { fallbackCaseNode } from './nodes/fallbackNode.ts'
+
+
+const GraphState = z.object({
+    messages: withLangGraph(
+        z.custom<BaseMessage[]>(),
+        MessagesZodMeta
+    ),
+    output: z.string(),
+    command: z.enum(['uppercase', 'lowercase', 'unknown'])
+})
+
+export type GraphState = z.infer<typeof GraphState>
+
+export function buildGraph() {
+    const workflow = new StateGraph({
+        stateSchema: GraphState
+    })
+    // .addNode("identifyIntent", (state: GraphState) => {
+    //     return {
+    //         ...state,
+    //         output: "hello"
+    //     }
+    // }).addEdge(START, "identifyIntent")
+    .addNode("identifyIntent", identifyIntent)
+    .addNode("chatResponse", chatResponseNode)
+    .addNode("upperCase", upperCaseNode)
+    .addNode("lowerCase", lowerCaseNode)
+    .addNode("fallback", fallbackCaseNode)
+    .addEdge(START, "identifyIntent")
+    .addConditionalEdges("identifyIntent", (state: GraphState) => {
+        switch(state.command) {
+            case 'uppercase':
+                return 'uppercase';
+            case 'lowercase': 
+                return 'lowercase';
+            default:
+                return 'fallback'
+        }},
+        {    
+            'uppercase': 'upperCase',
+            'lowercase': 'lowerCase',
+            'fallback': 'fallback'
+        }
+    )
+    .addEdge("upperCase", "chatResponse")
+    .addEdge("lowerCase", "chatResponse")
+    .addEdge('fallback', "chatResponse")
+    .addEdge("chatResponse", END)
+
+    return workflow.compile()
+}
